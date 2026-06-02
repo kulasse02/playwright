@@ -1,0 +1,19 @@
+services:
+  playwright-api:
+    image: mcr.microsoft.com/playwright:v1.48.2-jammy
+    container_name: playwright-api
+    working_dir: /app
+    volumes:
+      - ./app:/app
+      - /app/node_modules
+      - ./sessions:/sessions
+    command: sh -c "npm install && node server.js"
+    environment:
+      - NODE_ENV=production
+    networks:
+      - n8n_new_internet
+    restart: unless-stopped
+
+networks:
+  n8n_new_internet:
+    external: true
