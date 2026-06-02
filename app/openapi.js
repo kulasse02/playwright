@@ -1,5 +1,51 @@
 import swaggerUi from "swagger-ui-express";
 
+const registeredActions = [
+  "goto",
+  "fill",
+  "click",
+  "evaluateClick",
+  "clickTextIfVisible",
+  "clickText",
+  "existsText",
+  "clickXY",
+  "dblclick",
+  "press",
+  "type",
+  "select",
+  "check",
+  "uncheck",
+  "wait",
+  "waitForSelector",
+  "waitForText",
+  "waitForURL",
+  "text",
+  "html",
+  "inputValue",
+  "attribute",
+  "url",
+  "title",
+  "screenshot",
+  "saveSession",
+  "evaluate",
+  "hover",
+  "focus",
+  "scroll",
+  "upload",
+  "reload",
+  "goBack",
+  "goForward",
+  "newPage",
+  "closePage",
+  "switchPage",
+  "waitForResponse",
+  "download",
+  "waitForExternalInput",
+  "typeVariable",
+  "typeOtpHuman",
+  "extract"
+];
+
 const spec = {
   openapi: "3.0.3",
   info: {
@@ -301,18 +347,24 @@ Setiap step memiliki \`action\` dan parameter sesuai action-nya.
             type: "string",
             description: "Tipe action yang akan dijalankan",
             enum: [
-              "goto", "fill", "click", "clickXY", "dblclick", "press", "type", "select",
-              "check", "uncheck", "wait", "waitForSelector", "waitForURL",
+              "goto", "fill", "click", "evaluateClick", "clickTextIfVisible", "clickText",
+              "existsText", "clickXY", "dblclick", "press", "type", "select",
+              "check", "uncheck", "wait", "waitForSelector", "waitForText", "waitForURL",
               "text", "html", "inputValue", "attribute", "url", "title",
               "screenshot", "saveSession",
               "evaluate", "hover", "focus", "scroll", "upload", "reload",
               "goBack", "goForward", "newPage", "closePage", "switchPage",
-              "waitForResponse", "download", "extract"
+              "waitForResponse", "download", "waitForExternalInput", "typeVariable",
+              "typeOtpHuman", "extract"
             ]
           },
           selector: {
             type: "string",
             description: "CSS selector target element"
+          },
+          stockbitSmartLogin: {
+            type: "boolean",
+            description: "Jika true, click akan memeriksa status login Stockbit setelah klik dan masuk ke flow OTP bila terdeteksi"
           },
           name: {
             type: "string",
@@ -347,12 +399,20 @@ Setiap step memiliki \`action\` dan parameter sesuai action-nya.
           },
           text: {
             type: "string",
-            description: "Teks untuk diketik satu per satu menggunakan keyboard event (type)"
+            description: "Teks target untuk action berbasis teks (clickText, clickTextIfVisible, waitForText) atau input text untuk type"
+          },
+          exact: {
+            type: "boolean",
+            description: "Jika false, pencocokan teks menjadi tidak exact untuk action berbasis text"
           },
           delay: {
             type: "integer",
             minimum: 0,
             description: "Delay antar karakter dalam ms untuk action type"
+          },
+          variable: {
+            type: "string",
+            description: "Nama variable sumber nilai untuk typeVariable atau typeOtpHuman"
           },
           x: { type: "integer", description: "Koordinat X untuk click/mouse" },
           y: { type: "integer", description: "Koordinat Y untuk click/mouse" },
@@ -473,6 +533,86 @@ Setiap step memiliki \`action\` dan parameter sesuai action-nya.
           ]
         }
       },
+      ClickTextExample: {
+        summary: "Click visible text",
+        value: {
+          session: "text-click",
+          steps: [
+            { "action": "clickText", "text": "Continue", "exact": true },
+            { "action": "clickTextIfVisible", "text": "Skip", "exact": false },
+            { "action": "waitForText", "text": "Success", "exact": false }
+          ]
+        }
+      },
+      EvaluateClickExample: {
+        summary: "Click via DOM evaluate",
+        value: {
+          session: "evaluate-click",
+          steps: [
+            { "action": "evaluateClick", "selector": "#continue" }
+          ]
+        }
+      },
+      ExistsTextExample: {
+        summary: "Check visible text existence",
+        value: {
+          session: "exists-text",
+          steps: [
+            { "action": "existsText", "text": "Welcome", "exact": false, "name": "welcomeExists" }
+          ]
+        }
+      },
+      TypeVariableExample: {
+        summary: "Type from variable",
+        value: {
+          session: "type-variable",
+          variables: {
+            otp: "123456"
+          },
+          steps: [
+            { "action": "typeVariable", "selector": "input[name='otp']", "variable": "otp" }
+          ]
+        }
+      },
+      TypeOtpHumanExample: {
+        summary: "Human-style OTP typing",
+        value: {
+          session: "otp-human",
+          steps: [
+            {
+              "action": "typeOtpHuman",
+              "selector": "input[data-cy='confirm-otp-input-box']",
+              "value": "123456",
+              "delay": 120,
+              "submitOnComplete": true
+            }
+          ]
+        }
+      },
+      WaitForExternalInputExample: {
+        summary: "Pause execution for external input",
+        value: {
+          session: "external-input",
+          keepAlive: true,
+          steps: [
+            { "action": "waitForExternalInput", "key": "resume-later" }
+          ]
+        }
+      },
+      StockbitSmartLoginExample: {
+        summary: "Click with Stockbit smart login",
+        value: {
+          session: "stockbit-smart-login",
+          steps: [
+            {
+              "action": "click",
+              "selector": "#login-btn",
+              "stockbitSmartLogin": true,
+              "stockbitOtpKey": "stockbit_otp"
+            }
+          ]
+        }
+      },
       ExtractDataExample: {
         summary: "Extract data from page",
         value: {
@@ -510,6 +650,8 @@ Setiap step memiliki \`action\` dan parameter sesuai action-nya.
 };
 
 export function setupSwagger(app) {
+  console.log("[OPENAPI ACTIONS]", registeredActions.join(", "));
+
   app.get("/openapi.json", (req, res) => {
     res.json(spec);
   });
