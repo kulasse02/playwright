@@ -43,7 +43,8 @@ const registeredActions = [
   "waitForExternalInput",
   "typeVariable",
   "typeOtpHuman",
-  "extract"
+  "extract",
+  "captureRequestHeader"
 ];
 
 const spec = {
@@ -355,7 +356,7 @@ Setiap step memiliki \`action\` dan parameter sesuai action-nya.
               "evaluate", "hover", "focus", "scroll", "upload", "reload",
               "goBack", "goForward", "newPage", "closePage", "switchPage",
               "waitForResponse", "download", "waitForExternalInput", "typeVariable",
-              "typeOtpHuman", "extract"
+              "typeOtpHuman", "extract", "captureRequestHeader"
             ]
           },
           selector: {
@@ -412,7 +413,15 @@ Setiap step memiliki \`action\` dan parameter sesuai action-nya.
           },
           variable: {
             type: "string",
-            description: "Nama variable sumber nilai untuk typeVariable atau typeOtpHuman"
+            description: "Nama variable sumber nilai untuk typeVariable, typeOtpHuman, atau captureRequestHeader"
+          },
+          matchUrl: {
+            type: "string",
+            description: "Substring URL yang harus cocok sebelum header ditangkap"
+          },
+          header: {
+            type: "string",
+            description: "Nama header request yang akan disalin ke variable"
           },
           x: { type: "integer", description: "Koordinat X untuk click/mouse" },
           y: { type: "integer", description: "Koordinat Y untuk click/mouse" },
@@ -585,6 +594,20 @@ Setiap step memiliki \`action\` dan parameter sesuai action-nya.
               "value": "123456",
               "delay": 120,
               "submitOnComplete": true
+            }
+          ]
+        }
+      },
+      CaptureRequestHeaderExample: {
+        summary: "Capture a request header into a workflow variable",
+        value: {
+          session: "capture-header",
+          steps: [
+            {
+              "action": "captureRequestHeader",
+              "matchUrl": "exodus.stockbit.com",
+              "header": "authorization",
+              "variable": "stockbit_bearer"
             }
           ]
         }

@@ -89,7 +89,8 @@ export default async function handleRunContinue(req, res) {
         success: true,
         status: "waiting",
         executionId: execution.executionId,
-        waitKey: result.waitKey
+        waitKey: result.waitKey,
+        variables: execution.variables
       });
     }
 
@@ -114,6 +115,7 @@ export default async function handleRunContinue(req, res) {
     await execution.context.close().catch(() => {});
     console.log("[BROWSER CLOSE]");
     await execution.browser.close();
+    console.log("[VARIABLES]", Object.keys(execution.variables || {}));
     deleteExecutionState(execution.executionId);
 
     return res.json({
@@ -121,7 +123,8 @@ export default async function handleRunContinue(req, res) {
       session: execution.session,
       usedSession: true,
       sessionCompatible: true,
-      results: execution.results
+      results: execution.results,
+      variables: execution.variables
     });
   } catch (err) {
     console.log("[PAGE CLOSE]");
@@ -133,7 +136,8 @@ export default async function handleRunContinue(req, res) {
     deleteExecutionState(execution.executionId);
     return res.status(500).json({
       success: false,
-      error: err.message
+      error: err.message,
+      variables: execution?.variables || {}
     });
   }
 }

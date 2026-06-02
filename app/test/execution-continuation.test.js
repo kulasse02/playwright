@@ -5,6 +5,7 @@ import path from "node:path";
 import { createExecutionState, deleteExecutionState, getExecutionState } from "../src/services/execution.js";
 import { getSessionPath } from "../src/services/session.js";
 import { executeSteps } from "../src/steps/index.js";
+import { buildRunResponse } from "../src/routes/run.js";
 
 function createFakeLocator() {
   return {
@@ -78,6 +79,143 @@ test("typeVariable uses stored variable value", async () => {
   assert.deepEqual(calls, ["123456"]);
 
   deleteExecutionState(execution.executionId);
+});
+
+test("captureRequestHeader stores matching request header into variables", async () => {
+  const listeners = new Map();
+  const page = {
+    on: (event, handler) => {
+      listeners.set(event, handler);
+    },
+    off: (event, handler) => {
+      if (listeners.get(event) === handler) {
+        listeners.delete(event);
+      }
+    },
+    waitForTimeout: async () => {
+      const requestHandler = listeners.get("request");
+      if (requestHandler) {
+        requestHandler({
+          url: () => "https://exodus.stockbit.com/company-price-feed/v2/orderbook/companies/ABC",
+          headers: () => ({ authorization: "Bearer eyJ.test.token" })
+        });
+      }
+    },
+    locator: () => ({
+      waitFor: async () => {},
+      click: async () => {},
+      clear: async () => {},
+      pressSequentially: async () => {}
+    })
+  };
+
+  const execution = createExecutionState({
+    browser: { close: async () => {} },
+    context: { storageState: async () => ({}) },
+    page,
+    steps: [
+      {
+        action: "captureRequestHeader",
+        matchUrl: "https://exodus.stockbit.com/company-price-feed/v2/orderbook/companies",
+        header: "authorization",
+        variable: "stockbit_bearer"
+      },
+      { action: "wait", ms: 1 }
+    ],
+    timeout: 1000,
+    keepAlive: true
+  });
+
+  const result = await executeSteps(execution, execution.steps, { timeout: 1000 });
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(execution.variables.stockbit_bearer, ["Bearer eyJ.test.token"]);
+
+  deleteExecutionState(execution.executionId);
+});
+
+test("captureRequestHeader stores unique bearer tokens only", async () => {
+  const requests = [
+    "Bearer AAA",
+    "Bearer AAA",
+    "Bearer BBB",
+    "Bearer AAA",
+    "Bearer CCC"
+  ];
+  const listeners = new Map();
+  const page = {
+    on: (event, handler) => {
+      listeners.set(event, handler);
+    },
+    off: (event, handler) => {
+      if (listeners.get(event) === handler) {
+        listeners.delete(event);
+      }
+    },
+    waitForTimeout: async () => {
+      const requestHandler = listeners.get("request");
+      if (!requestHandler) return;
+      for (const authorization of requests) {
+        requestHandler({
+          url: () => "https://exodus.stockbit.com/company-price-feed/v2/orderbook/companies/ABC",
+          headers: () => ({ authorization })
+        });
+      }
+    },
+    locator: () => ({
+      waitFor: async () => {},
+      click: async () => {},
+      clear: async () => {},
+      pressSequentially: async () => {}
+    })
+  };
+
+  const execution = createExecutionState({
+    browser: { close: async () => {} },
+    context: { storageState: async () => ({}) },
+    page,
+    steps: [
+      {
+        action: "captureRequestHeader",
+        matchUrl: "https://exodus.stockbit.com/company-price-feed/v2/orderbook/companies",
+        header: "authorization",
+        variable: "stockbit_bearers"
+      },
+      { action: "wait", ms: 1 }
+    ],
+    timeout: 1000,
+    keepAlive: true
+  });
+
+  const result = await executeSteps(execution, execution.steps, { timeout: 1000 });
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(execution.variables.stockbit_bearers, [
+    "Bearer AAA",
+    "Bearer BBB",
+    "Bearer CCC"
+  ]);
+
+  deleteExecutionState(execution.executionId);
+});
+
+test("buildRunResponse returns variables in the API payload", () => {
+  const response = buildRunResponse({
+    session: "default",
+    useStorageState: false,
+    sessionIsCompatible: false,
+    results: { ok: true },
+    variables: { stockbit_bearer: ["Bearer eyJ.test.token"] }
+  });
+
+  assert.deepEqual(response, {
+    success: true,
+    session: "default",
+    usedSession: false,
+    sessionCompatible: false,
+    results: { ok: true },
+    variables: { stockbit_bearer: ["Bearer eyJ.test.token"] }
+  });
 });
 
 test("createExecutionState preserves the provided session name", () => {

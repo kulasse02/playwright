@@ -183,6 +183,17 @@ async function captureStockbitDebugArtifacts(page) {
   };
 }
 
+function removePageListener(page, eventName, handler) {
+  if (typeof page.off === "function") {
+    page.off(eventName, handler);
+    return;
+  }
+
+  if (typeof page.removeListener === "function") {
+    page.removeListener(eventName, handler);
+  }
+}
+
 const handlers = {
 
   goto: async (state, step, timeout) => {
@@ -617,6 +628,18 @@ const handlers = {
     newPage.setDefaultTimeout(timeout);
     newPage.setDefaultNavigationTimeout(timeout);
 
+    if (Array.isArray(state.captureRequestHeaderListeners)) {
+      for (const listener of state.captureRequestHeaderListeners) {
+        newPage.on("request", listener);
+        console.log("[REQUEST HEADER LISTENER REATTACHED]", {
+          pageIndex: state.currentPageIndex,
+          matchUrl: listener.matchUrl,
+          header: listener.header,
+          variable: listener.variable
+        });
+      }
+    }
+
     if (step.url) {
       await newPage.goto(step.url, {
         waitUntil: step.waitUntil || "networkidle",
@@ -697,6 +720,88 @@ const handlers = {
       mimeType: step.mimeType || "application/octet-stream",
       data: buffer.toString("base64")
     };
+  },
+
+  captureRequestHeader: async (state, step) => {
+    const matchUrl = step.matchUrl;
+    const headerName = step.header?.toLowerCase();
+    const variableName = step.variable;
+
+    if (typeof matchUrl !== "string" || !matchUrl.trim()) {
+      throw new Error("captureRequestHeader membutuhkan matchUrl yang valid");
+    }
+    if (typeof headerName !== "string" || !headerName.trim()) {
+      throw new Error("captureRequestHeader membutuhkan header yang valid");
+    }
+    if (typeof variableName !== "string" || !variableName.trim()) {
+      throw new Error("captureRequestHeader membutuhkan variable yang valid");
+    }
+
+    const handler = request => {
+      const url = request.url();
+      console.log("[CAPTURE HEADER START]", {
+        url,
+        matchUrl,
+        header: step.header,
+        variable: variableName
+      });
+      if (!url.startsWith(matchUrl)) return;
+
+      console.log("[CAPTURE HEADER MATCH]", {
+        url,
+        matchUrl,
+        header: step.header,
+        variable: variableName
+      });
+
+      const headers = request.headers();
+      const value = headers[headerName] ?? headers[step.header];
+      console.log("[REQUEST HEADER VALUE]", {
+        exists: typeof value === "string",
+        length: typeof value === "string" ? value.length : 0,
+        preview: typeof value === "string" ? value.slice(0, 120) : null
+      });
+      if (typeof value !== "string" || !value.startsWith("Bearer ")) return;
+
+      if (!Array.isArray(state.variables[variableName])) {
+        state.variables[variableName] = [];
+      }
+
+      if (!state.variables[variableName].includes(value)) {
+        state.variables[variableName].push(value);
+        state.results[variableName] = [...state.variables[variableName]];
+        console.log("[BEARER ADDED]", {
+          variable: step.variable,
+          count: state.variables[variableName].length
+        });
+      } else {
+        state.results[variableName] = [...state.variables[variableName]];
+        console.log("[BEARER DUPLICATE SKIPPED]");
+      }
+      console.log("[TOTAL UNIQUE BEARERS]", {
+        variable: step.variable,
+        count: state.variables[variableName].length
+      });
+    };
+
+    state.page.on("request", handler);
+    state.captureRequestHeaderListeners = state.captureRequestHeaderListeners || [];
+    handler.matchUrl = matchUrl;
+    handler.header = step.header;
+    handler.variable = variableName;
+    state.captureRequestHeaderListeners.push(handler);
+    state.cleanupCallbacks = state.cleanupCallbacks || [];
+    state.cleanupCallbacks.push(() => {
+      for (const page of state.pages || [state.page]) {
+        removePageListener(page, "request", handler);
+      }
+    });
+
+    console.log("[REQUEST HEADER LISTENER REGISTERED]", {
+      matchUrl,
+      header: step.header,
+      variable: variableName
+    });
   },
 
   waitForExternalInput: async (state, step, timeout) => {

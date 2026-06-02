@@ -18,13 +18,14 @@ import {
 import { executeSteps } from "../steps/index.js";
 import config from "../config.js";
 
-function buildRunResponse({ session, useStorageState, sessionIsCompatible, results, status, executionId, waitKey }) {
+export function buildRunResponse({ session, useStorageState, sessionIsCompatible, results, variables, status, executionId, waitKey }) {
   const response = {
     success: true,
     session,
     usedSession: useStorageState,
     sessionCompatible: sessionIsCompatible,
-    results
+    results,
+    variables
   };
 
   if (status === "waiting") {
@@ -91,6 +92,7 @@ export default async function handleRun(req, res) {
 
   const browser = await chromium.launch(createBrowserOptions(headless));
   const contextOptions = buildContextOptions(device, devices, viewport, userAgent, useStorageState ? sessionFile : null);
+  let state;
 
   try {
     console.log("USING STORAGE STATE:", useStorageState);
@@ -105,7 +107,7 @@ export default async function handleRun(req, res) {
 
     setupPage(page, timeout);
 
-    const state = {
+    state = {
       page,
       pages: [page],
       currentPageIndex: 0,
@@ -148,13 +150,17 @@ export default async function handleRun(req, res) {
           success: true,
           status: "waiting",
           executionId: execution.executionId,
-          waitKey: result.waitKey
+          waitKey: result.waitKey,
+          variables: execution.variables
         });
         return;
       }
     } else {
       await executeSteps(state, steps, { timeout });
     }
+
+    console.log("[VARIABLES]", Object.keys(state.variables));
+    console.log("[STATE VARIABLES]", state.variables);
 
     if (shouldSaveSession) {
       console.log("[SAVE SESSION] starting");
@@ -182,9 +188,11 @@ export default async function handleRun(req, res) {
       session,
       useStorageState,
       sessionIsCompatible: hasSession ? sessionIsCompatible : false,
-      results: state.results
+      results: state.results,
+      variables: state.variables
     }));
   } catch (err) {
+    console.log("[STATE VARIABLES]", state?.variables);
     console.log("[BROWSER CLOSE]");
     await browser.close();
 
@@ -193,7 +201,8 @@ export default async function handleRun(req, res) {
       session,
       usedSession: useStorageState,
       sessionCompatible: hasSession ? sessionIsCompatible : false,
-      error: err.message
+      error: err.message,
+      variables: state?.variables || {}
     });
   }
 }

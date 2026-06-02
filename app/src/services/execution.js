@@ -21,7 +21,8 @@ export function createExecutionState(data) {
     saveSession: data.saveSession ?? false,
     keepAlive: data.keepAlive ?? false,
     timer: null,
-    waitKey: null
+    waitKey: null,
+    cleanupCallbacks: []
   };
 
   executions.set(executionId, state);
@@ -34,6 +35,13 @@ export function getExecutionState(executionId) {
 
 export function deleteExecutionState(executionId) {
   const state = executions.get(executionId);
+  if (state?.cleanupCallbacks?.length) {
+    for (const cleanup of state.cleanupCallbacks.splice(0)) {
+      try {
+        cleanup();
+      } catch {}
+    }
+  }
   if (state?.timer) clearTimeout(state.timer);
   console.log("[CLEANUP] executionId", executionId);
   executions.delete(executionId);
