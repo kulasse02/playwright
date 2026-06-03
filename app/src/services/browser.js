@@ -24,7 +24,13 @@ export function buildContextOptions(device, devices, viewport, userAgent, storag
 }
 
 export function setupPage(page, timeout) {
-  page.on("dialog", async dialog => await dialog.accept());
+  page.on("dialog", async (dialog) => {
+    try {
+      await dialog.accept();
+    } catch (e) {
+      // Dialog may have been dismissed already — safe to ignore
+    }
+  });
   page.on("request", request => {
     const url = request.url();
 

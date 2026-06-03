@@ -2,6 +2,7 @@ import fs from "fs";
 import { executeSteps } from "../steps/index.js";
 import { getExecutionState, deleteExecutionState, scheduleExecutionCleanup } from "../services/execution.js";
 import { getSessionPath, saveToDisk } from "../services/session.js";
+import { closeExecutionResources } from "../services/lifecycle.js";
 import config from "../config.js";
 
 export default async function handleRunContinue(req, res) {
@@ -27,15 +28,19 @@ export default async function handleRunContinue(req, res) {
   });
 
   execution.page.on("dialog", async dialog => {
-    console.log("[DIALOG TYPE]", dialog.type());
-    console.log("[DIALOG MESSAGE]", dialog.message());
+    try {
+      console.log("[DIALOG TYPE]", dialog.type());
+      console.log("[DIALOG MESSAGE]", dialog.message());
 
-    if (dialog.type() === "beforeunload") {
-      await dialog.dismiss();
-      return;
+      if (dialog.type() === "beforeunload") {
+        await dialog.dismiss();
+        return;
+      }
+
+      await dialog.accept();
+    } catch (e) {
+      // Dialog may have been dismissed already — safe to ignore
     }
-
-    await dialog.accept();
   });
 
   execution.page.on("requestfailed", request => {
@@ -68,6 +73,22 @@ export default async function handleRunContinue(req, res) {
     }
   };
 
+  const closeExecutionResources = async (executionState) => {
+    if (!executionState) return;
+
+    console.log("[PAGE CLOSE START]");
+    console.log("[PAGE CLOSE]");
+    await executionState.page?.close?.().catch(() => {});
+
+    console.log("[CONTEXT CLOSE START]");
+    console.log("[CONTEXT CLOSE]");
+    await executionState.context?.close?.().catch(() => {});
+
+    console.log("[BROWSER CLOSE START]");
+    console.log("[BROWSER CLOSE]");
+    await executionState.browser?.close?.().catch(() => {});
+  };
+
   await logLeaveModalIfPresent();
 
   if (execution.timer) {
@@ -79,12 +100,14 @@ export default async function handleRunContinue(req, res) {
     ...(execution.variables || {}),
     ...(inputs || {})
   };
+  let shouldCloseResources = true;
 
   try {
     const result = await executeSteps(execution, execution.steps, { timeout: execution.timeout });
 
     if (result?.status === "waiting") {
       scheduleExecutionCleanup(execution.executionId, result.timeout || execution.timeout);
+      shouldCloseResources = false;
       return res.json({
         success: true,
         status: "waiting",
@@ -95,6 +118,11 @@ export default async function handleRunContinue(req, res) {
     }
 
     if (execution.saveSession) {
+      console.log("[SESSION SAVE START]", {
+        browserConnected: execution.browser?.isConnected?.(),
+        pageClosed: execution.page?.isClosed?.(),
+        hasContext: !!execution.context
+      });
       console.log("[SAVE SESSION] starting");
       console.log("[EXECUTION SESSION]", execution.session);
       await saveToDisk(execution.context, config.sessionDir, execution.session);
@@ -107,14 +135,8 @@ export default async function handleRunContinue(req, res) {
         throw new Error(`storageState completed but session file was not created: ${savedSessionFile}`);
       }
       console.log("[SAVE SESSION] done");
+      console.log("[SESSION SAVE COMPLETE]");
     }
-
-    console.log("[PAGE CLOSE]");
-    await execution.page.close().catch(() => {});
-    console.log("[CONTEXT CLOSE]");
-    await execution.context.close().catch(() => {});
-    console.log("[BROWSER CLOSE]");
-    await execution.browser.close();
     console.log("[VARIABLES]", Object.keys(execution.variables || {}));
     deleteExecutionState(execution.executionId);
 
@@ -127,17 +149,15 @@ export default async function handleRunContinue(req, res) {
       variables: execution.variables
     });
   } catch (err) {
-    console.log("[PAGE CLOSE]");
-    await execution.page.close().catch(() => {});
-    console.log("[CONTEXT CLOSE]");
-    await execution.context.close().catch(() => {});
-    console.log("[BROWSER CLOSE]");
-    await execution.browser.close().catch(() => {});
-    deleteExecutionState(execution.executionId);
     return res.status(500).json({
       success: false,
       error: err.message,
       variables: execution?.variables || {}
     });
+  } finally {
+    if (shouldCloseResources) {
+      await closeExecutionResources(execution);
+      deleteExecutionState(execution.executionId);
+    }
   }
 }

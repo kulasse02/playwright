@@ -1,6 +1,6 @@
 services:
   playwright-api:
-    image: mcr.microsoft.com/playwright:v1.48.2-jammy
+    image: mcr.microsoft.com/playwright:v1.60.0-jammy
     container_name: playwright-api
     working_dir: /app
     volumes:

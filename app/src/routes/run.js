@@ -17,6 +17,7 @@ import {
 } from "../services/execution.js";
 import { executeSteps } from "../steps/index.js";
 import config from "../config.js";
+import { closeExecutionResources } from "../services/lifecycle.js";
 
 export function buildRunResponse({ session, useStorageState, sessionIsCompatible, results, variables, status, executionId, waitKey }) {
   const response = {
@@ -93,6 +94,8 @@ export default async function handleRun(req, res) {
   const browser = await chromium.launch(createBrowserOptions(headless));
   const contextOptions = buildContextOptions(device, devices, viewport, userAgent, useStorageState ? sessionFile : null);
   let state;
+  let shouldCloseResources = false;
+  let closeTarget = null;
 
   try {
     console.log("USING STORAGE STATE:", useStorageState);
@@ -121,6 +124,8 @@ export default async function handleRun(req, res) {
       executionId: null,
       waitKey: null
     };
+    closeTarget = state;
+    shouldCloseResources = true;
 
     if (keepAlive) {
       const execution = createExecutionState({
@@ -153,6 +158,7 @@ export default async function handleRun(req, res) {
           waitKey: result.waitKey,
           variables: execution.variables
         });
+        shouldCloseResources = false;
         return;
       }
     } else {
@@ -163,6 +169,11 @@ export default async function handleRun(req, res) {
     console.log("[STATE VARIABLES]", state.variables);
 
     if (shouldSaveSession) {
+      console.log("[SESSION SAVE START]", {
+        browserConnected: browser?.isConnected?.(),
+        pageClosed: state.page?.isClosed?.(),
+        hasContext: !!context
+      });
       console.log("[SAVE SESSION] starting");
       await logSessionDiagnostics(context, null, "before saveSession", [
         "https://stockbit.com",
@@ -178,11 +189,9 @@ export default async function handleRun(req, res) {
         throw new Error(`storageState completed but session file was not created: ${savedSessionFile}`);
       }
       console.log("[SAVE SESSION] done");
+      console.log("[SESSION SAVE COMPLETE]");
       state.results.sessionSaved = true;
     }
-
-    console.log("[BROWSER CLOSE]");
-    await browser.close();
 
     res.json(buildRunResponse({
       session,
@@ -193,8 +202,6 @@ export default async function handleRun(req, res) {
     }));
   } catch (err) {
     console.log("[STATE VARIABLES]", state?.variables);
-    console.log("[BROWSER CLOSE]");
-    await browser.close();
 
     res.status(500).json({
       success: false,
@@ -204,5 +211,9 @@ export default async function handleRun(req, res) {
       error: err.message,
       variables: state?.variables || {}
     });
+  } finally {
+    if (shouldCloseResources) {
+      await closeExecutionResources(closeTarget);
+    }
   }
 }

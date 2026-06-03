@@ -594,7 +594,13 @@ const handlers = {
     state.page = newPage;
     state.pages.push(newPage);
     state.currentPageIndex = state.pages.length - 1;
-    newPage.on("dialog", async dialog => await dialog.accept());
+    newPage.on("dialog", async (dialog) => {
+      try {
+        await dialog.accept();
+      } catch (e) {
+        // Dialog may have been dismissed already — safe to ignore
+      }
+    });
     newPage.on("request", request => {
       const url = request.url();
 
