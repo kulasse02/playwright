@@ -81,6 +81,38 @@ test("typeVariable uses stored variable value", async () => {
   deleteExecutionState(execution.executionId);
 });
 
+test("pressKey presses Enter without requiring a selector", async () => {
+  const presses = [];
+  const execution = createExecutionState({
+    browser: { close: async () => {} },
+    context: { storageState: async () => ({}) },
+    page: {
+      on: () => {},
+      keyboard: {
+        press: async (key, options) => {
+          presses.push({ key, options });
+        }
+      },
+      locator: () => ({
+        waitFor: async () => {},
+        click: async () => {},
+        clear: async () => {},
+        pressSequentially: async () => {}
+      })
+    },
+    steps: [{ action: "pressKey" }],
+    timeout: 1000,
+    keepAlive: true
+  });
+
+  const result = await executeSteps(execution, execution.steps, { timeout: 1000 });
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(presses, [{ key: "Enter", options: { timeout: 1000 } }]);
+
+  deleteExecutionState(execution.executionId);
+});
+
 test("frameFill fills an element inside an iframe", async () => {
   const fills = [];
   const frameLocator = {

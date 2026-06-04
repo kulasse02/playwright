@@ -11,6 +11,7 @@ const registeredActions = [
   "clickXY",
   "dblclick",
   "press",
+  "pressKey",
   "type",
   "select",
   "check",
@@ -349,7 +350,7 @@ Setiap step memiliki \`action\` dan parameter sesuai action-nya.
             description: "Tipe action yang akan dijalankan",
             enum: [
               "goto", "fill", "click", "evaluateClick", "clickTextIfVisible", "clickText",
-              "existsText", "clickXY", "dblclick", "press", "type", "select",
+              "existsText", "clickXY", "dblclick", "press", "type", "pasteText", "select",
               "check", "uncheck", "wait", "waitForSelector", "waitForText", "waitForURL",
               "text", "html", "inputValue", "attribute", "url", "title",
               "screenshot", "saveSession",
@@ -400,7 +401,7 @@ Setiap step memiliki \`action\` dan parameter sesuai action-nya.
           },
           text: {
             type: "string",
-            description: "Teks target untuk action berbasis teks (clickText, clickTextIfVisible, waitForText) atau input text untuk type"
+            description: "Teks target untuk action berbasis teks (clickText, clickTextIfVisible, waitForText) atau input text untuk type/pasteText"
           },
           exact: {
             type: "boolean",

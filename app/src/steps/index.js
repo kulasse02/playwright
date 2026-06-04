@@ -421,6 +421,26 @@ const handlers = {
     });
   },
 
+  pressKey: async (state, step, timeout) => {
+    const key = typeof step.key === "string" && step.key.trim() ? step.key : "Enter";
+    const optTimeout = step.timeout || timeout;
+
+    if (typeof step.selector === "string" && step.selector.trim()) {
+      await state.page.press(step.selector, key, {
+        timeout: optTimeout
+      });
+      return;
+    }
+
+    if (typeof state.page.keyboard?.press !== "function") {
+      throw new Error("Action pressKey membutuhkan keyboard page yang valid");
+    }
+
+    await state.page.keyboard.press(key, {
+      timeout: optTimeout
+    });
+  },
+
   type: async (state, step, timeout) => {
     if (typeof step.selector !== "string" || !step.selector.trim()) {
       throw new Error("Action type membutuhkan selector yang valid");
@@ -445,6 +465,25 @@ const handlers = {
     await locator.pressSequentially(step.text, {
       delay: step.delay ?? 50
     });
+  },
+
+  pasteText: async (state, step, timeout) => {
+    if (typeof step.text !== "string") {
+      throw new Error("Action pasteText membutuhkan text bertipe string");
+    }
+
+    const optTimeout = step.timeout || timeout;
+
+    if (typeof step.selector === "string" && step.selector.trim()) {
+      const locator = state.page.locator(step.selector);
+      await locator.waitFor({
+        state: "visible",
+        timeout: optTimeout
+      });
+      await locator.click({ timeout: optTimeout });
+    }
+
+    await state.page.keyboard.insertText(step.text);
   },
 
   select: async (state, step, timeout) => {
@@ -988,7 +1027,11 @@ export async function executeSteps(state, steps, options = {}) {
     console.log("[RESUME] step index", index);
     console.log("[RESUME] executing", step.action);
     try {
-      const result = await handler(state, step, timeout);
+      const effectiveStep =
+        step.action === "pressKey" && typeof step.key !== "string"
+          ? { ...step, key: "Enter" }
+          : step;
+      const result = await handler(state, effectiveStep, timeout);
       if (result?.status === "waiting") {
         return {
           status: "waiting",
