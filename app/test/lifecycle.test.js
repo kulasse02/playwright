@@ -127,3 +127,44 @@ test("executeSteps keeps waiting executions alive and does not close resources",
 
   deleteExecutionState(execution.executionId);
 });
+
+test("saveSession step waits for page to settle before persisting storageState", async () => {
+  const order = [];
+  const execution = createExecutionState({
+    browser: { close: async () => {} },
+    context: {
+      storageState: async ({ path }) => {
+        order.push(`storageState:${path}`);
+        return { cookies: [], origins: [] };
+      }
+    },
+    page: {
+      on: () => {},
+      url: () => "https://olympicgoes.com:82/dashboard",
+      waitForLoadState: async state => {
+        order.push(`waitForLoadState:${state}`);
+      },
+      locator: () => ({
+        waitFor: async () => {},
+        click: async () => {},
+        clear: async () => {},
+        pressSequentially: async () => {}
+      })
+    },
+    sessionFile: "/tmp/session.json",
+    steps: [
+      { action: "saveSession" }
+    ],
+    timeout: 1000
+  });
+
+  const result = await executeSteps(execution, execution.steps, { timeout: 1000 });
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(order, [
+    "waitForLoadState:networkidle",
+    "storageState:/tmp/session.json"
+  ]);
+
+  deleteExecutionState(execution.executionId);
+});

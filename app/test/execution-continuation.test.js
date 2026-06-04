@@ -81,6 +81,51 @@ test("typeVariable uses stored variable value", async () => {
   deleteExecutionState(execution.executionId);
 });
 
+test("frameFill fills an element inside an iframe", async () => {
+  const fills = [];
+  const frameLocator = {
+    locator: selector => ({
+      fill: async value => {
+        fills.push({ selector, value });
+      }
+    })
+  };
+
+  const execution = createExecutionState({
+    browser: { close: async () => {} },
+    context: { storageState: async () => ({}) },
+    page: {
+      on: () => {},
+      frameLocator: () => frameLocator,
+      locator: () => ({
+        waitFor: async () => {},
+        click: async () => {},
+        clear: async () => {},
+        pressSequentially: async () => {}
+      })
+    },
+    steps: [
+      {
+        action: "frameFill",
+        frame: "iframe.ze_area",
+        selector: "body",
+        value: "Halo dari iframe"
+      }
+    ],
+    timeout: 1000,
+    keepAlive: true
+  });
+
+  const result = await executeSteps(execution, execution.steps, { timeout: 1000 });
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(fills, [
+    { selector: "body", value: "Halo dari iframe" }
+  ]);
+
+  deleteExecutionState(execution.executionId);
+});
+
 test("captureRequestHeader stores matching request header into variables", async () => {
   const listeners = new Map();
   const page = {

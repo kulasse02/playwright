@@ -1,4 +1,5 @@
 import fs from "fs";
+import { describeContext, describePage } from "../services/session.js";
 
 function createUrlMatcher(pattern) {
   if (
@@ -74,6 +75,16 @@ async function detectAndRecoverSessionExpired(state, responseOrPage) {
 
   console.log("[SESSION EXPIRED DETECTED]");
   return recoverExpiredSession(state);
+}
+
+function logPageState(prefix, step, state) {
+  const contextId = describeContext(state.context);
+  const pageId = describePage(state.page);
+  let url = "";
+  try {
+    url = state.page?.url?.() || "";
+  } catch {}
+  console.log(prefix, `step=${step}`, `${contextId}`, `${pageId}`, `url=${url}`);
 }
 
 async function findVisibleTextLocator(page, text, exact = true) {
@@ -215,6 +226,21 @@ const handlers = {
         timeout: step.timeout || timeout
       });
     }
+  },
+
+  frameFill: async (state, step, timeout) => {
+    if (typeof step.frame !== "string" || !step.frame.trim()) {
+      throw new Error("Action frameFill membutuhkan frame selector yang valid");
+    }
+
+    const frameLocator = state.page.frameLocator(step.frame);
+    const targetSelector = typeof step.selector === "string" && step.selector.trim()
+      ? step.selector
+      : "body";
+
+    await frameLocator.locator(targetSelector).fill(step.value ?? "", {
+      timeout: step.timeout || timeout
+    });
   },
 
   click: async (state, step, timeout) => {
@@ -512,6 +538,10 @@ const handlers = {
 
   saveSession: async (state) => {
     if (state.sessionFile) {
+      await state.page?.waitForLoadState?.("networkidle", { timeout: state.timeout || 30000 }).catch(() => {});
+      console.log("[SAVE SESSION]", `contextId=${describeContext(state.context)}`, `pageCount=${state.pages?.length || 0}`, `pageUrls=${JSON.stringify((state.pages || []).map(page => {
+        try { return page.url(); } catch { return ""; }
+      }))}`);
       await state.context.storageState({ path: state.sessionFile });
       state.results.sessionSaved = true;
     }
@@ -591,6 +621,7 @@ const handlers = {
 
   newPage: async (state, step, timeout) => {
     const newPage = await state.context.newPage();
+    console.log("[PAGE CREATED]", `contextId=${describeContext(state.context)}`, `pageId=${describePage(newPage)}`, `url=${newPage.url()}`);
     state.page = newPage;
     state.pages.push(newPage);
     state.currentPageIndex = state.pages.length - 1;
@@ -683,6 +714,7 @@ const handlers = {
       throw new Error("switchPage requires index or url parameter");
     }
     state.page = state.pages[state.currentPageIndex];
+    console.log("[STEP END]", `step=switchPage`, `contextId=${describeContext(state.context)}`, `pageId=${describePage(state.page)}`, `url=${state.page.url()}`);
   },
 
   waitForResponse: async (state, step, timeout) => {
@@ -951,7 +983,7 @@ export async function executeSteps(state, steps, options = {}) {
     if (!handler) {
       throw new Error(`Action tidak dikenal: ${step.action}`);
     }
-    console.log("[STEP START]", index, step.action);
+    logPageState("[STEP START]", step.action, state);
     state.currentStepIndex = index;
     console.log("[RESUME] step index", index);
     console.log("[RESUME] executing", step.action);
@@ -966,9 +998,10 @@ export async function executeSteps(state, steps, options = {}) {
         };
       }
       console.log("[RESUME] finished", step.action);
-      console.log("[STEP END]", index, step.action);
+      logPageState("[STEP END]", step.action, state);
     } catch (err) {
       if (err?.code === "EXECUTION_WAIT") {
+        logPageState("[STEP END]", step.action, state);
         return {
           status: "waiting",
           executionId: state.executionId,

@@ -9,7 +9,8 @@ import {
   getUrlOrigin,
   sessionSupportsOrigin,
   resolveSessionCompatibility,
-  logSessionDiagnostics
+  describeContext,
+  describePage
 } from "../services/session.js";
 import {
   createExecutionState,
@@ -52,13 +53,15 @@ export default async function handleRun(req, res) {
     steps = [],
     session = "default",
     saveSession: shouldSaveSession = false,
+    forceSession = false,
     keepAlive = false,
     headless = true,
     viewport,
     device,
     userAgent,
-    timeout = config.defaultTimeout
+    timeout: rawTimeout = 30000
   } = input;
+  const timeout = Number(rawTimeout) > 0 ? Number(rawTimeout) : 30000;
 
   console.log(`Menjalankan session: ${session} dengan ${steps.length} steps.`);
 
@@ -86,7 +89,9 @@ export default async function handleRun(req, res) {
       ? hasSession
       : sessionSupportsOrigin(storageState, targetOrigin);
   console.log("SESSION COMPATIBLE:", sessionIsCompatible);
-  const useStorageState = resolveSessionCompatibility(storageState, hasSession, targetOrigin);
+  const useStorageState = resolveSessionCompatibility(storageState, hasSession, targetOrigin, forceSession);
+  console.log("FORCE SESSION:", forceSession);
+  console.log("USE STORAGE STATE:", useStorageState);
   if (targetOrigin == null && hasSession) {
     console.log("No target origin found, allowing stored session");
   }
@@ -101,16 +106,15 @@ export default async function handleRun(req, res) {
     console.log("USING STORAGE STATE:", useStorageState);
     console.log("STORAGE FILE:", sessionFile);
     const context = await browser.newContext(contextOptions);
-    await logSessionDiagnostics(context, useStorageState ? storageState : null, "after context creation", [
-      "https://stockbit.com",
-      "https://exodus.stockbit.com"
-    ]);
+    console.log("[CONTEXT CREATED]", `${describeContext(context)}`);
 
     const page = await context.newPage();
+    console.log("[PAGE CREATED]", `${describeContext(context)} ${describePage(page)} url=${page.url()}`);
 
     setupPage(page, timeout);
 
     state = {
+      browser,
       page,
       pages: [page],
       currentPageIndex: 0,
@@ -175,10 +179,6 @@ export default async function handleRun(req, res) {
         hasContext: !!context
       });
       console.log("[SAVE SESSION] starting");
-      await logSessionDiagnostics(context, null, "before saveSession", [
-        "https://stockbit.com",
-        "https://exodus.stockbit.com"
-      ]);
       await saveToDisk(context, config.sessionDir, session);
       const savedSessionFile = getSessionPath(config.sessionDir, session);
       console.log("[SAVE SESSION NAME]", session);

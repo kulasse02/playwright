@@ -1,6 +1,37 @@
 import fs from "fs";
 import path from "path";
 
+const objectIds = new WeakMap();
+let nextObjectId = 1;
+
+function getObjectId(obj) {
+  if (!obj || (typeof obj !== "object" && typeof obj !== "function")) return null;
+  if (!objectIds.has(obj)) {
+    objectIds.set(obj, nextObjectId++);
+  }
+  return objectIds.get(obj);
+}
+
+export function describeContext(context) {
+  return `contextId=${getObjectId(context) ?? "unknown"}`;
+}
+
+export function describePage(page) {
+  return `pageId=${getObjectId(page) ?? "unknown"}`;
+}
+
+export function describePageUrl(page) {
+  try {
+    return page?.url?.() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function describeContextPages(context) {
+  return context?.pages?.() || [];
+}
+
 export function safeSessionName(name = "default") {
   return String(name).replace(/[^a-zA-Z0-9_-]/g, "_");
 }
@@ -18,7 +49,14 @@ export function loadSessionState(sessionDir, session) {
   if (!fs.existsSync(file)) return null;
 
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    const storageState = JSON.parse(fs.readFileSync(file, "utf8"));
+    console.log("[LOAD SESSION]", {
+      session: safeSessionName(session),
+      origins: Array.isArray(storageState.origins)
+        ? storageState.origins.map(origin => origin?.origin).filter(Boolean)
+        : []
+    });
+    return storageState;
   } catch (err) {
     throw new Error(`Gagal membaca session ${session}: ${err.message}`);
   }
@@ -151,14 +189,40 @@ export function getUrlOrigin(url) {
   }
 }
 
+function getOriginParts(origin) {
+  try {
+    const url = new URL(origin);
+    return {
+      protocol: url.protocol,
+      hostname: url.hostname,
+      port: url.port
+    };
+  } catch {
+    return null;
+  }
+}
+
+function hostMatches(a, b) {
+  return a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+}
+
 export function sessionSupportsOrigin(storageState, origin) {
   if (!storageState || !origin) return false;
 
   const origins = Array.isArray(storageState.origins) ? storageState.origins : [];
-  return origins.some(entry => entry?.origin === origin);
+  const target = getOriginParts(origin);
+  if (!target) return false;
+
+  return origins.some(entry => {
+    const candidate = getOriginParts(entry?.origin);
+    if (!candidate) return false;
+    if (candidate.protocol !== target.protocol) return false;
+    return hostMatches(candidate.hostname, target.hostname);
+  });
 }
 
-export function resolveSessionCompatibility(storageState, hasSession, targetOrigin) {
+export function resolveSessionCompatibility(storageState, hasSession, targetOrigin, forceSession = false) {
+  if (forceSession) return hasSession;
   if (!hasSession) return false;
   if (targetOrigin == null) return true;
 
@@ -168,13 +232,32 @@ export function resolveSessionCompatibility(storageState, hasSession, targetOrig
 export function saveToDisk(context, sessionDir, session) {
   const sessionName = safeSessionName(session);
   const file = getSessionPath(sessionDir, session);
+  const pages = typeof context?.pages === "function" ? context.pages() : [];
 
   console.log("[SAVE SESSION NAME]", sessionName);
   console.log("[SAVE SESSION PATH]", file);
   console.log("[SAVE SESSION EXISTS]", fs.existsSync(file));
   console.log("[SAVE SESSION SIZE]", fs.existsSync(file) ? fs.statSync(file).size : 0);
 
-  return context.storageState({ path: file });
+  return context.storageState({ path: file }).then(storageState => {
+    console.log("[SAVE SESSION]", {
+      contextId: getObjectId(context) ?? "unknown",
+      pageCount: pages.length,
+      pageUrls: pages.map(page => {
+        try {
+          return page.url();
+        } catch {
+          return "";
+        }
+      }),
+      cookieCount: Array.isArray(storageState?.cookies) ? storageState.cookies.length : 0,
+      origins: Array.isArray(storageState?.origins)
+        ? storageState.origins.map(origin => origin?.origin).filter(Boolean)
+        : []
+    });
+    console.log("[STORAGE STATE RAW]", JSON.stringify(storageState, null, 2));
+    return storageState;
+  });
 }
 
 export function clearSession(sessionDir, session) {

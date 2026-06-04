@@ -356,7 +356,7 @@ Setiap step memiliki \`action\` dan parameter sesuai action-nya.
               "evaluate", "hover", "focus", "scroll", "upload", "reload",
               "goBack", "goForward", "newPage", "closePage", "switchPage",
               "waitForResponse", "download", "waitForExternalInput", "typeVariable",
-              "typeOtpHuman", "extract", "captureRequestHeader"
+              "typeOtpHuman", "extract", "captureRequestHeader", "frameFill"
             ]
           },
           selector: {

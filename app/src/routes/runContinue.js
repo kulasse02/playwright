@@ -2,6 +2,7 @@ import fs from "fs";
 import { executeSteps } from "../steps/index.js";
 import { getExecutionState, deleteExecutionState, scheduleExecutionCleanup } from "../services/execution.js";
 import { getSessionPath, saveToDisk } from "../services/session.js";
+import { describeContext, describePage } from "../services/session.js";
 import { closeExecutionResources } from "../services/lifecycle.js";
 import config from "../config.js";
 
@@ -22,6 +23,8 @@ export default async function handleRunContinue(req, res) {
       error: "Execution tidak ditemukan atau sudah expired"
     });
   }
+
+  console.log("[STEP START]", `step=runContinue contextId=${describeContext(execution.context)} pageId=${describePage(execution.page)} url=${execution.page?.url?.() || ""}`);
 
   execution.page.on("framenavigated", frame => {
     console.log("[NAVIGATED]", frame.url());
