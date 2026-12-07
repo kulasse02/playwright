@@ -1,0 +1,14 @@
+{
+  "name": "hermes-playwright-mcp",
+  "version": "1.0.0",
+  "description": "MCP server yang membungkus Playwright API sebagai tools untuk AI agent",
+  "type": "module",
+  "main": "mcp-server.js",
+  "scripts": {
+    "start": "node mcp-server.js",
+    "test": "node mcp-server.js --dry-run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0"
+  }
+}

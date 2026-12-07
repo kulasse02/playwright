@@ -45,7 +45,8 @@ const registeredActions = [
   "typeVariable",
   "typeOtpHuman",
   "extract",
-  "captureRequestHeader"
+  "captureRequestHeader",
+  "clickCF"
 ];
 
 const spec = {

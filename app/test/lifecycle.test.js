@@ -133,8 +133,8 @@ test("saveSession step waits for page to settle before persisting storageState",
   const execution = createExecutionState({
     browser: { close: async () => {} },
     context: {
-      storageState: async ({ path }) => {
-        order.push(`storageState:${path}`);
+      storageState: async (options = {}) => {
+        order.push(`storageState:${options?.path || "in-memory"}`);
         return { cookies: [], origins: [] };
       }
     },
@@ -163,7 +163,7 @@ test("saveSession step waits for page to settle before persisting storageState",
   assert.equal(result.status, "completed");
   assert.deepEqual(order, [
     "waitForLoadState:networkidle",
-    "storageState:/tmp/session.json"
+    "storageState:in-memory"
   ]);
 
   deleteExecutionState(execution.executionId);

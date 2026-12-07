@@ -1,8 +1,14 @@
-import { chromium, devices } from "playwright";
+import { chromium } from "playwright-extra";
+import stealth from "puppeteer-extra-plugin-stealth";
+import { devices } from "playwright";
 import fs from "fs";
+
+// Enable stealth plugin
+chromium.use(stealth());
 import { createBrowserOptions, buildContextOptions, setupPage } from "../services/browser.js";
 import {
   sessionExists,
+  saveSession,
   saveToDisk,
   getSessionPath,
   loadSessionState,
@@ -14,11 +20,23 @@ import {
 } from "../services/session.js";
 import {
   createExecutionState,
-  scheduleExecutionCleanup
+  scheduleExecutionCleanup,
+  getKeepAliveExecutionCount
 } from "../services/execution.js";
 import { executeSteps } from "../steps/index.js";
 import config from "../config.js";
-import { closeExecutionResources } from "../services/lifecycle.js";
+import {
+  closeExecutionResources,
+  registerActiveBrowser,
+  unregisterActiveBrowser
+} from "../services/lifecycle.js";
+import { createConcurrencyLimiter } from "../services/concurrency.js";
+
+const runLimiter = createConcurrencyLimiter({
+  maxConcurrent: config.maxConcurrentRuns,
+  maxQueueLength: config.maxQueueLength,
+  queueTimeoutMs: config.queueTimeoutMs
+});
 
 export function buildRunResponse({ session, useStorageState, sessionIsCompatible, results, variables, status, executionId, waitKey }) {
   const response = {
@@ -40,7 +58,6 @@ export function buildRunResponse({ session, useStorageState, sessionIsCompatible
 }
 
 export default async function handleRun(req, res) {
-  console.log("Headers received:", JSON.stringify(req.headers, null, 2));
   let input = req.body;
 
   // Handle case where body is an array (common with some integration tools like n8n)
@@ -96,13 +113,47 @@ export default async function handleRun(req, res) {
     console.log("No target origin found, allowing stored session");
   }
 
-  const browser = await chromium.launch(createBrowserOptions(headless));
-  const contextOptions = buildContextOptions(device, devices, viewport, userAgent, useStorageState ? sessionFile : null);
-  let state;
-  let shouldCloseResources = false;
-  let closeTarget = null;
+  if (keepAlive && getKeepAliveExecutionCount() >= config.maxKeepAliveExecutions) {
+    return res.status(503).json({
+      success: false,
+      error: `Batas maksimal eksekusi keepAlive aktif (${config.maxKeepAliveExecutions}) telah tercapai`,
+      code: "KEEPALIVE_LIMIT_REACHED"
+    });
+  }
 
   try {
+    await runLimiter.acquire();
+  } catch (err) {
+    if (err?.statusCode === 503) {
+      return res.status(503).json({
+        success: false,
+        error: err.message,
+        code: err.code
+      });
+    }
+    throw err;
+  }
+
+  let browser = null;
+  let state = null;
+  let shouldCloseResources = true;
+  let closeTarget = null;
+  let hardLimitTimer = null;
+
+  try {
+    if (!keepAlive) {
+      const hardLimitMs = Math.max(120000, timeout * (steps.length + 1));
+      hardLimitTimer = setTimeout(() => {
+        console.warn(`[HARD LIMIT] Menutup browser paksa setelah ${hardLimitMs}ms (session=${session})`);
+        browser?.close?.().catch(() => {});
+      }, hardLimitMs);
+      hardLimitTimer.unref?.();
+    }
+
+    browser = await chromium.launch(createBrowserOptions(headless));
+    registerActiveBrowser(browser);
+    const contextOptions = buildContextOptions(device, devices, viewport, userAgent, useStorageState ? sessionFile : null);
+
     console.log("USING STORAGE STATE:", useStorageState);
     console.log("STORAGE FILE:", sessionFile);
     const context = await browser.newContext(contextOptions);
@@ -129,7 +180,6 @@ export default async function handleRun(req, res) {
       waitKey: null
     };
     closeTarget = state;
-    shouldCloseResources = true;
 
     if (keepAlive) {
       const execution = createExecutionState({
@@ -179,7 +229,7 @@ export default async function handleRun(req, res) {
         hasContext: !!context
       });
       console.log("[SAVE SESSION] starting");
-      await saveToDisk(context, config.sessionDir, session);
+      await saveSession(context, config.sessionDir, session);
       const savedSessionFile = getSessionPath(config.sessionDir, session);
       console.log("[SAVE SESSION NAME]", session);
       console.log("[SAVE SESSION PATH]", savedSessionFile);
@@ -212,8 +262,25 @@ export default async function handleRun(req, res) {
       variables: state?.variables || {}
     });
   } finally {
-    if (shouldCloseResources) {
-      await closeExecutionResources(closeTarget);
+    if (hardLimitTimer) {
+      clearTimeout(hardLimitTimer);
+      hardLimitTimer = null;
     }
+
+    if (shouldCloseResources) {
+      try {
+        await closeExecutionResources(closeTarget || (browser ? { browser } : null));
+      } catch {}
+
+      try {
+        await browser?.close?.().catch(() => {});
+      } catch {}
+
+      if (browser) {
+        unregisterActiveBrowser(browser);
+      }
+    }
+
+    runLimiter.release();
   }
 }

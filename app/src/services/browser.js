@@ -1,7 +1,11 @@
 export function createBrowserOptions(headless = true) {
   return {
     headless,
-    args: ["--no-sandbox", "--disable-setuid-sandbox"]
+    args: [
+      "--no-sandbox",
+      "--disable-setuid-sandbox",
+      "--disable-blink-features=AutomationControlled"
+    ]
   };
 }
 

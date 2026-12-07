@@ -1,7 +1,7 @@
 import fs from "fs";
 import { executeSteps } from "../steps/index.js";
 import { getExecutionState, deleteExecutionState, scheduleExecutionCleanup } from "../services/execution.js";
-import { getSessionPath, saveToDisk } from "../services/session.js";
+import { getSessionPath, saveSession, saveToDisk } from "../services/session.js";
 import { describeContext, describePage } from "../services/session.js";
 import { closeExecutionResources } from "../services/lifecycle.js";
 import config from "../config.js";
@@ -76,24 +76,6 @@ export default async function handleRunContinue(req, res) {
     }
   };
 
-  const closeExecutionResources = async (executionState) => {
-    if (!executionState) return;
-
-    console.log("[PAGE CLOSE START]");
-    console.log("[PAGE CLOSE]");
-    await executionState.page?.close?.().catch(() => {});
-
-    console.log("[CONTEXT CLOSE START]");
-    console.log("[CONTEXT CLOSE]");
-    await executionState.context?.close?.().catch(() => {});
-
-    console.log("[BROWSER CLOSE START]");
-    console.log("[BROWSER CLOSE]");
-    await executionState.browser?.close?.().catch(() => {});
-  };
-
-  await logLeaveModalIfPresent();
-
   if (execution.timer) {
     clearTimeout(execution.timer);
     execution.timer = null;
@@ -106,6 +88,7 @@ export default async function handleRunContinue(req, res) {
   let shouldCloseResources = true;
 
   try {
+    await logLeaveModalIfPresent();
     const result = await executeSteps(execution, execution.steps, { timeout: execution.timeout });
 
     if (result?.status === "waiting") {
@@ -128,7 +111,7 @@ export default async function handleRunContinue(req, res) {
       });
       console.log("[SAVE SESSION] starting");
       console.log("[EXECUTION SESSION]", execution.session);
-      await saveToDisk(execution.context, config.sessionDir, execution.session);
+      await saveSession(execution.context, config.sessionDir, execution.session);
       const savedSessionFile = getSessionPath(config.sessionDir, execution.session);
       console.log("[SAVE SESSION NAME]", execution.session);
       console.log("[SAVE SESSION PATH]", savedSessionFile);
@@ -159,7 +142,12 @@ export default async function handleRunContinue(req, res) {
     });
   } finally {
     if (shouldCloseResources) {
-      await closeExecutionResources(execution);
+      try {
+        await closeExecutionResources(execution);
+      } catch {}
+      try {
+        await execution.browser?.close?.().catch(() => {});
+      } catch {}
       deleteExecutionState(execution.executionId);
     }
   }

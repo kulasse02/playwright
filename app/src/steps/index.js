@@ -1,5 +1,5 @@
 import fs from "fs";
-import { describeContext, describePage } from "../services/session.js";
+import { describeContext, describePage, saveSession } from "../services/session.js";
 
 function createUrlMatcher(pattern) {
   if (
@@ -156,8 +156,30 @@ async function detectStockbitLoginState(page) {
     }
   }
 
-  if (await isElementVisible(page, "input[data-cy='confirm-otp-input-box']")) {
-    return { status: "otp" };
+  const otpSelectors = [
+    "input[data-cy='confirm-otp-input-box']",
+    "input[data-cy*='otp']",
+    "input[data-cy*='OTP']",
+    "input[name*='otp']",
+    "input[name*='OTP']",
+    "input[placeholder*='OTP']",
+    "input[placeholder*='otp']",
+    "input[placeholder*='Kode']",
+    "input[autocomplete='one-time-code']",
+    "input[id*='otp']",
+    "input[id*='OTP']",
+    "input[type='tel']",
+    "[data-cy*='otp'] input",
+    "[data-cy*='OTP'] input",
+    ".otp-input input",
+    ".otp-box input",
+    "input[inputmode='numeric']:not([type='hidden'])"
+  ];
+
+  for (const selector of otpSelectors) {
+    if (await isElementVisible(page, selector)) {
+      return { status: "otp", detectedBy: selector };
+    }
   }
 
   return { status: "unknown" };
@@ -409,6 +431,131 @@ const handlers = {
     await state.page.mouse.click(step.x, step.y);
   },
 
+  clickCF: async (state, step, timeout) => {
+    const optTimeout = step.timeout || timeout || 20000;
+    console.log("[CLICK_CF START] Memulai proses penyelesaian Cloudflare / Turnstile (Smart Solver)...");
+
+    const currentUrl = state.page.url();
+    const siteKey = step.siteKey || step.sitekey || "0x4AAAAAAD1B9GOEfUpOVP4w";
+    const solverEndpoints = [
+      step.solverUrl,
+      "http://172.17.18.254:5000/cloudflare",
+      "http://172.19.0.1:5000/cloudflare"
+    ].filter(Boolean);
+
+    // 1. Ambil token Turnstile instan melalui service cf-bypass solver
+    for (const endpoint of solverEndpoints) {
+      try {
+        console.log(`[CLICK_CF SOLVER] Meminta token Turnstile ke ${endpoint}...`);
+        const urlObj = new URL(currentUrl);
+        const domain = `${urlObj.protocol}//${urlObj.host}`;
+
+        const controller = new AbortController();
+        const fetchTimeout = setTimeout(() => controller.abort(), 12000);
+
+        const solverResp = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: "turnstile",
+            domain: domain,
+            siteKey: siteKey
+          }),
+          signal: controller.signal
+        });
+        clearTimeout(fetchTimeout);
+
+        if (solverResp.ok) {
+          const solverData = await solverResp.json();
+          const token = solverData.token;
+
+          if (token && typeof token === "string" && token.length > 20) {
+            console.log(`[CLICK_CF SOLVER SUCCESS] Token Turnstile didapatkan via ${endpoint}! (${solverData.elapsed || "instant"})`);
+            
+            // Suntikkan token ke DOM dan panggil onTurnstileSuccess
+            await state.page.evaluate((tok) => {
+              const inputs = document.querySelectorAll('input[name="cf-turnstile-response"], input[id*="cf-chl-widget"]');
+              inputs.forEach(i => i.value = tok);
+              if (typeof onTurnstileSuccess === "function") {
+                onTurnstileSuccess(tok);
+              }
+            }, token).catch(() => {});
+
+            if (step.name) state.results[step.name] = token;
+            return token;
+          }
+        }
+      } catch (solverErr) {
+        console.log(`[CLICK_CF SOLVER RETRY] Gagal via ${endpoint}: ${solverErr.message}`);
+      }
+    }
+
+    // 2. Fallback: Klik manual / frameLocator jika solver tidak merespons
+    await state.page.evaluate(() => {
+      if (typeof triggerTurnstileRender === "function") triggerTurnstileRender();
+      if (typeof maybeRenderTurnstile === "function") {
+        window.captchaNeeded = true;
+        window.turnstileTriggered = true;
+        maybeRenderTurnstile();
+      }
+    }).catch(() => {});
+
+    const iframeSelector = step.selector || "iframe[src*='challenges.cloudflare.com'], iframe[src*='turnstile'], #turnstile-widget iframe, .cf-turnstile iframe";
+    let clicked = false;
+    const startTime = Date.now();
+
+    while (Date.now() - startTime < optTimeout) {
+      try {
+        const tokenVal = await state.page.evaluate(() => {
+          const input = document.querySelector('input[name="cf-turnstile-response"]') || document.querySelector('input[id*="cf-chl-widget"]');
+          return input ? input.value : "";
+        });
+
+        if (tokenVal && tokenVal.length > 20) {
+          console.log("[CLICK_CF] Token Turnstile sudah terisi!", tokenVal.slice(0, 30) + "...");
+          await state.page.evaluate((tok) => {
+            if (typeof onTurnstileSuccess === "function") onTurnstileSuccess(tok);
+          }, tokenVal).catch(() => {});
+
+          if (step.name) state.results[step.name] = tokenVal;
+          return tokenVal;
+        }
+
+        try {
+          const cfFrame = state.page.frameLocator('iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"]').first();
+          const checkbox = cfFrame.locator('input[type="checkbox"], .ctp-checkbox-label, #challenge-stage, label, body').first();
+          const isVisible = await checkbox.isVisible({ timeout: 1500 }).catch(() => false);
+          if (isVisible) {
+            console.log("[CLICK_CF] Mengklik Turnstile checkbox via FrameLocator...");
+            await checkbox.click({ timeout: 2000, force: true }).catch(() => {});
+            clicked = true;
+            await state.page.waitForTimeout(1000);
+          }
+        } catch (frameErr) {}
+
+        const iframeElement = await state.page.$(iframeSelector);
+        if (iframeElement) {
+          const box = await iframeElement.boundingBox();
+          if (box && box.width > 20 && box.height > 20) {
+            const targetX = Math.round(box.x + Math.min(32, box.width / 4));
+            const targetY = Math.round(box.y + box.height / 2);
+            await state.page.mouse.move(targetX, targetY, { steps: 18 });
+            await state.page.waitForTimeout(100);
+            await state.page.mouse.down();
+            await state.page.waitForTimeout(60);
+            await state.page.mouse.up();
+            clicked = true;
+            break;
+          }
+        }
+      } catch (err) {}
+      await state.page.waitForTimeout(600);
+    }
+
+    if (step.name) state.results[step.name] = clicked;
+    return clicked;
+  },
+
   dblclick: async (state, step, timeout) => {
     await state.page.dblclick(step.selector, {
       timeout: step.timeout || timeout
@@ -581,7 +728,7 @@ const handlers = {
       console.log("[SAVE SESSION]", `contextId=${describeContext(state.context)}`, `pageCount=${state.pages?.length || 0}`, `pageUrls=${JSON.stringify((state.pages || []).map(page => {
         try { return page.url(); } catch { return ""; }
       }))}`);
-      await state.context.storageState({ path: state.sessionFile });
+      await saveSession(state.context, state.sessionFile);
       state.results.sessionSaved = true;
     }
   },
